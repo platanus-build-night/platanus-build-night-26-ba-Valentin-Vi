@@ -1,6 +1,7 @@
 import enum
+from datetime import datetime
 
-from sqlalchemy import Enum, Float, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -21,6 +22,10 @@ class Player(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     position: Mapped[Position] = mapped_column(Enum(Position), nullable=False)
     elo_rating: Mapped[float] = mapped_column(Float, default=1000.0)
+    matches_played: Mapped[int] = mapped_column(Integer, default=0)
+    no_show_count: Mapped[int] = mapped_column(Integer, default=0)
+    is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
+    ban_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="player")  # noqa: F821
     teams: Mapped[list["Team"]] = relationship("Team", secondary="team_players", back_populates="players")  # noqa: F821
