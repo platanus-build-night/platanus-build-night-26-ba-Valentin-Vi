@@ -376,7 +376,6 @@ function FindMatchContent() {
       if (err instanceof ApiError && err.status === 404) {
         setView("no_match");
       } else if (err instanceof ApiError && (err.status === 400 || err.status === 409)) {
-        // Request not OPEN yet — team members haven't all confirmed
         setView("filters");
         setError(err.message);
       } else {
