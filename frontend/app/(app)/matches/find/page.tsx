@@ -1,13 +1,17 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ApiError, matches as matchesApi, players as playersApi, teams as teamsApi } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import type { Match, MatchFormat, Player, Team } from "@/types";
+
+// Fake location — London, UK
+const FAKE_LAT = 51.5074;
+const FAKE_LNG = -0.1278;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -301,11 +305,10 @@ function ResultView({
 
 function FindMatchContent() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const teamIdParam = searchParams.get("team_id");
 
   const [view, setView] = useState<ViewState>("filters");
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
+  const [myTeams, setMyTeams] = useState<Team[]>([]);
   const [myTeam, setMyTeam] = useState<Team | null>(null);
   const [opponentTeam, setOpponentTeam] = useState<Team | null>(null);
   const [foundMatch, setFoundMatch] = useState<Match | null>(null);
@@ -316,44 +319,22 @@ function FindMatchContent() {
   const [date, setDate] = useState("");
   const [timeStart, setTimeStart] = useState("");
   const [timeEnd, setTimeEnd] = useState("");
-  const [lat, setLat] = useState<number | null>(null);
-  const [lng, setLng] = useState<number | null>(null);
   const [radius, setRadius] = useState(10);
-  const [locating, setLocating] = useState(false);
 
   useEffect(() => {
     const token = getToken();
     if (!token) { router.push("/login"); return; }
 
     playersApi.me(token).then(setCurrentPlayer).catch(console.error);
-    if (teamIdParam) {
-      teamsApi.get(Number(teamIdParam)).then(setMyTeam).catch(console.error);
-    }
-  }, [router, teamIdParam]);
-
-  function geolocate() {
-    if (!navigator.geolocation) {
-      setError("Geolocation is not supported by your browser.");
-      return;
-    }
-    setLocating(true);
-    setError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLat(parseFloat(pos.coords.latitude.toFixed(5)));
-        setLng(parseFloat(pos.coords.longitude.toFixed(5)));
-        setLocating(false);
-      },
-      () => {
-        setError("Could not get location. Please allow location access.");
-        setLocating(false);
-      }
-    );
-  }
+    playersApi.myTeams(token).then((ts) => {
+      setMyTeams(ts);
+      if (ts.length === 1) setMyTeam(ts[0]);
+    }).catch(console.error);
+  }, [router]);
 
   async function handleFindMatch() {
-    if (!myTeam || lat === null || lng === null || !date || !timeStart || !timeEnd) {
-      setError("Please fill in all fields and set your location.");
+    if (!myTeam || !date || !timeStart || !timeEnd) {
+      setError("Please fill in all fields.");
       return;
     }
     const token = getToken();
@@ -370,8 +351,8 @@ function FindMatchContent() {
         preferred_date: date,
         time_start: timeStart,
         time_end: timeEnd,
-        search_lat: lat,
-        search_lng: lng,
+        search_lat: FAKE_LAT,
+        search_lng: FAKE_LNG,
         search_radius_km: radius,
       }, token);
 
@@ -395,7 +376,6 @@ function FindMatchContent() {
       if (err instanceof ApiError && err.status === 404) {
         setView("no_match");
       } else if (err instanceof ApiError && (err.status === 400 || err.status === 409)) {
-        // Request not OPEN yet — team members haven't all confirmed
         setView("filters");
         setError(err.message);
       } else {
@@ -422,21 +402,35 @@ function FindMatchContent() {
 
   // ── Filters ─────────────────────────────────────────────────────────────────
 
-  const canSubmit = !!myTeam && lat !== null && !!date && !!timeStart && !!timeEnd && !!teamIdParam;
+  const canSubmit = !!myTeam && !!date && !!timeStart && !!timeEnd;
 
   return (
     <div className="flex flex-col gap-6 max-w-md mx-auto">
       <div>
         <h1 className="text-2xl font-bold">Find a Match</h1>
-        {myTeam
-          ? <p className="text-sm text-muted-foreground mt-0.5">{myTeam.name}</p>
-          : !teamIdParam
-            ? <p className="text-sm text-destructive mt-1">Navigate from your team page to start matchmaking.</p>
-            : <p className="text-sm text-muted-foreground mt-0.5">Loading team…</p>
-        }
+        <p className="text-sm text-muted-foreground mt-0.5">Set your preferences and we&apos;ll find you an opponent.</p>
       </div>
 
       <div className="flex flex-col gap-5">
+        {/* Team */}
+        <div className="grid gap-2">
+          <Label htmlFor="team">Team</Label>
+          <select
+            id="team"
+            value={myTeam?.id ?? ""}
+            onChange={(e) => {
+              const t = myTeams.find((t) => t.id === Number(e.target.value)) ?? null;
+              setMyTeam(t);
+            }}
+            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <option value="" disabled>Select a team…</option>
+            {myTeams.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </select>
+        </div>
+
         {/* Format */}
         <div className="grid gap-2">
           <Label>Format</Label>
@@ -494,27 +488,6 @@ function FindMatchContent() {
           </div>
         </div>
 
-        {/* Location */}
-        <div className="grid gap-2">
-          <Label>Location</Label>
-          <button
-            type="button"
-            onClick={geolocate}
-            disabled={locating}
-            className="flex items-center gap-2 w-full rounded-md border border-input px-3 py-2.5 text-sm text-left hover:bg-accent transition-colors disabled:opacity-50"
-          >
-            <span className="text-base">📍</span>
-            <span className="flex-1">
-              {locating ? "Locating…" : lat !== null ? "Location set" : "Use my location"}
-            </span>
-            {lat !== null && (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {lat.toFixed(3)}, {lng?.toFixed(3)}
-              </span>
-            )}
-          </button>
-        </div>
-
         {/* Radius */}
         <div className="grid gap-2">
           <div className="flex items-center justify-between">
@@ -555,9 +528,5 @@ function FindMatchContent() {
 // ── Page export ───────────────────────────────────────────────────────────────
 
 export default function FindMatchPage() {
-  return (
-    <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
-      <FindMatchContent />
-    </Suspense>
-  );
+  return <FindMatchContent />;
 }
