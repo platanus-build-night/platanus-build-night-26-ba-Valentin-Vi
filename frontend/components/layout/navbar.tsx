@@ -33,6 +33,9 @@ export function Navbar() {
           <Link href="/fields" className="text-muted-foreground hover:text-foreground transition-colors">
             Fields
           </Link>
+          <Link href="/solo" className="text-muted-foreground hover:text-foreground transition-colors">
+            Find Squad
+          </Link>
         </nav>
 
         <Button variant="ghost" size="sm" onClick={handleLogout}>

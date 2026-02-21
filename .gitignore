@@ -8,3 +8,9 @@ venv/
 *.sqlite3
 .idea/
 .vscode/
+test_match_videos/
+error_images/
+view_inspo/
+dashboard_inpo/
+
+

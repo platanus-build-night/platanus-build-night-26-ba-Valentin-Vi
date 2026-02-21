@@ -3,10 +3,13 @@ import type {
   Field,
   FieldCreate,
   FieldUpdate,
+  FillInProposal,
+  FillInProposalDetail,
   Invite,
   JoinRequest,
   LoginInput,
   Match,
+  MatchDetail,
   MatchRequest,
   MatchRequestCreate,
   MatchResultInput,
@@ -14,6 +17,8 @@ import type {
   PlayerPublic,
   PlayerUpdate,
   RegisterInput,
+  SoloLookupRequest,
+  SoloLookupRequestCreate,
   SquadConfirmation,
   SquadStatus_,
   Team,
@@ -90,6 +95,10 @@ export const players = {
   /** GET /players/me/invites — pending invites for current player (auth required) */
   myInvites: (token: string) =>
     request<Invite[]>("/players/me/invites", {}, token),
+
+  /** GET /players/me/teams — teams the current player belongs to (auth required) */
+  myTeams: (token: string) =>
+    request<Team[]>("/players/me/teams", {}, token),
 };
 
 // ── Teams ─────────────────────────────────────────────────────────────────────
@@ -246,6 +255,10 @@ export const matches = {
   myMatches: (token: string) =>
     request<Match[]>("/matches/", {}, token),
 
+  /** GET /matches/{match_id} — full match detail with team rosters (no auth) */
+  get: (matchId: number) =>
+    request<MatchDetail>(`/matches/${matchId}`),
+
   /** POST /matches/{match_id}/accept — captain accepts proposed match (auth required) */
   accept: (matchId: number, token: string) =>
     request<Match>(`/matches/${matchId}/accept`, { method: "POST" }, token),
@@ -253,4 +266,46 @@ export const matches = {
   /** POST /matches/{match_id}/decline — captain declines proposed match (auth required) */
   decline: (matchId: number, token: string) =>
     request<Match>(`/matches/${matchId}/decline`, { method: "POST" }, token),
+
+  /** PATCH /matches/requests/{id} — captain toggles accepts_fill_ins (auth required) */
+  patchRequest: (requestId: number, body: { accepts_fill_ins?: boolean }, token: string) =>
+    request<MatchRequest>(`/matches/requests/${requestId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }, token),
+};
+
+// ── Solo / Fill-in ────────────────────────────────────────────────────────────
+
+export const solo = {
+  /** POST /solo/requests — create a solo lookup request (auth required) */
+  createRequest: (body: SoloLookupRequestCreate, token: string) =>
+    request<SoloLookupRequest>("/solo/requests", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }, token),
+
+  /** DELETE /solo/requests/{id} — cancel an open solo request (auth required) */
+  cancelRequest: (requestId: number, token: string) =>
+    request<void>(`/solo/requests/${requestId}`, { method: "DELETE" }, token),
+
+  /** POST /solo/requests/{id}/match — trigger matchmaking for a solo request (auth required) */
+  triggerMatchmaking: (requestId: number, token: string) =>
+    request<FillInProposal>(`/solo/requests/${requestId}/match`, { method: "POST" }, token),
+
+  /** GET /solo/proposals/me — list all proposals for the current player (auth required) */
+  myProposals: (token: string) =>
+    request<FillInProposal[]>("/solo/proposals/me", {}, token),
+
+  /** GET /solo/proposals/{id} — full pitch-view detail; checks expiry on read (auth required) */
+  getProposal: (proposalId: number, token: string) =>
+    request<FillInProposalDetail>(`/solo/proposals/${proposalId}`, {}, token),
+
+  /** POST /solo/proposals/{id}/accept — instantly join the squad (auth required) */
+  acceptProposal: (proposalId: number, token: string) =>
+    request<FillInProposal>(`/solo/proposals/${proposalId}/accept`, { method: "POST" }, token),
+
+  /** POST /solo/proposals/{id}/decline — decline and re-queue solo request (auth required) */
+  declineProposal: (proposalId: number, token: string) =>
+    request<FillInProposal>(`/solo/proposals/${proposalId}/decline`, { method: "POST" }, token),
 };

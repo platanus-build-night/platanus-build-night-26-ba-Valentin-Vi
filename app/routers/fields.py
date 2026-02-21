@@ -1,3 +1,5 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,13 +13,21 @@ from app.services.geo import bounding_box, haversine
 router = APIRouter(prefix="/fields", tags=["fields"])
 
 
+def _serialize_formats(data: dict) -> dict:
+    """Convert available_formats list → JSON string for DB storage."""
+    if "available_formats" in data and isinstance(data["available_formats"], list):
+        data["available_formats"] = json.dumps(data["available_formats"])
+    return data
+
+
 @router.post("/", response_model=FieldOut, status_code=status.HTTP_201_CREATED)
 async def create_field(
     body: FieldCreate,
     owner: FieldOwner = Depends(get_current_field_owner),
     db: AsyncSession = Depends(get_db),
 ):
-    field = Field(owner_id=owner.id, **body.model_dump())
+    data = _serialize_formats(body.model_dump())
+    field = Field(owner_id=owner.id, **data)
     db.add(field)
     await db.commit()
     await db.refresh(field)
@@ -45,7 +55,6 @@ async def browse_fields(
     result = await db.execute(query)
     fields = result.scalars().all()
 
-    # Exact haversine filter when coords provided
     if lat is not None and lng is not None:
         fields = [f for f in fields if haversine(lat, lng, f.latitude, f.longitude) <= radius_km]
 
@@ -75,7 +84,8 @@ async def update_field(
     if field.owner_id != owner.id:
         raise HTTPException(status_code=403, detail="Not your field")
 
-    for key, value in body.model_dump(exclude_unset=True).items():
+    data = _serialize_formats(body.model_dump(exclude_unset=True))
+    for key, value in data.items():
         setattr(field, key, value)
 
     await db.commit()

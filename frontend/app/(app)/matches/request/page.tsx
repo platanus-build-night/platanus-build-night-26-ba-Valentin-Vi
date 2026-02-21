@@ -1,25 +1,41 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { matches as matchesApi } from "@/lib/api";
+import { matches as matchesApi, players as playersApi } from "@/lib/api";
 import { getToken } from "@/lib/auth";
-import type { MatchFormat } from "@/types";
+import type { MatchFormat, Team } from "@/types";
 
 const FORMATS: MatchFormat[] = ["5v5", "7v7", "11v11"];
 
 export default function MatchRequestPage() {
   const router = useRouter();
+  const [myTeams, setMyTeams] = useState<Team[]>([]);
+  const [teamId, setTeamId] = useState<number | null>(null);
   const [format, setFormat] = useState<MatchFormat>("5v5");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingTeams, setLoadingTeams] = useState(true);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) { router.push("/login"); return; }
+    playersApi.myTeams(token)
+      .then((t) => {
+        setMyTeams(t);
+        if (t.length === 1) setTeamId(t[0].id);
+      })
+      .catch(console.error)
+      .finally(() => setLoadingTeams(false));
+  }, [router]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (teamId === null) { setError("Please select a team."); return; }
     setError(null);
     setLoading(true);
     const token = getToken();
@@ -28,7 +44,7 @@ export default function MatchRequestPage() {
     const form = new FormData(e.currentTarget);
     try {
       await matchesApi.createRequest({
-        team_id: Number(form.get("team_id")),
+        team_id: teamId,
         format,
         preferred_date: form.get("preferred_date") as string,
         time_start: form.get("time_start") as string,
@@ -50,11 +66,38 @@ export default function MatchRequestPage() {
         <CardHeader><CardTitle>Request a match</CardTitle></CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+
+            {/* Team selector */}
             <div className="grid gap-1.5">
-              <Label htmlFor="team_id">Team ID</Label>
-              <Input id="team_id" name="team_id" type="number" required />
+              <Label>Team</Label>
+              {loadingTeams ? (
+                <p className="text-sm text-muted-foreground">Loading your teams…</p>
+              ) : myTeams.length === 0 ? (
+                <p className="text-sm text-destructive">
+                  You're not in any team yet. <a href="/teams/new" className="underline">Create one first.</a>
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {myTeams.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTeamId(t.id)}
+                      className={`flex items-center justify-between rounded-md border px-3 py-2.5 text-sm transition-colors ${
+                        teamId === t.id
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-input hover:bg-accent"
+                      }`}
+                    >
+                      <span className="font-medium">{t.name}</span>
+                      <span className="text-xs text-muted-foreground">{t.players.length} player{t.players.length !== 1 ? "s" : ""}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
+            {/* Format */}
             <div className="grid gap-1.5">
               <Label>Format</Label>
               <div className="flex gap-2">
@@ -108,7 +151,7 @@ export default function MatchRequestPage() {
             </div>
 
             {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || myTeams.length === 0 || teamId === null}>
               {loading ? "Submitting…" : "Submit request"}
             </Button>
           </form>

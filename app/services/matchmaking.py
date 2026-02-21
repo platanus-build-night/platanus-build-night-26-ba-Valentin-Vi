@@ -1,12 +1,38 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.match import Match
+from app.models.match import Match, MatchStatus
 from app.models.match_request import MatchRequest, RequestStatus
 from app.models.team import Team
 from app.services.elo import calculate_team_elo
 from app.services.geo import haversine
+
+
+async def _get_team_elo(request: MatchRequest, db: AsyncSession) -> float:
+    """Return the confirmed squad ELO snapshot if available, else compute live."""
+    if request.confirmed_squad_elo is not None:
+        return request.confirmed_squad_elo
+    team_result = await db.execute(
+        select(Team).where(Team.id == request.team_id).options(selectinload(Team.players))
+    )
+    team = team_result.scalar_one()
+    return calculate_team_elo(team.players)
+
+
+async def _has_scheduling_conflict(team_id: int, request: MatchRequest, db: AsyncSession) -> bool:
+    """Return True if the team already has a SCHEDULED match overlapping this time window."""
+    existing_result = await db.execute(
+        select(Match).where(
+            or_(Match.team_a_id == team_id, Match.team_b_id == team_id),
+            Match.scheduled_date == request.preferred_date,
+            Match.status.in_([MatchStatus.PROPOSED, MatchStatus.SCHEDULED]),
+        )
+    )
+    for em in existing_result.scalars().all():
+        if request.time_start <= em.scheduled_time < request.time_end:
+            return True
+    return False
 
 
 async def run_matchmaking(request: MatchRequest, db: AsyncSession) -> Match | None:
@@ -17,12 +43,11 @@ async def run_matchmaking(request: MatchRequest, db: AsyncSession) -> Match | No
     distance_penalty = max(0, center_distance - (r_a + r_b)) * 10
     Lower score is better.
     """
-    # Load requesting team's players for ELO
-    team_a_result = await db.execute(
-        select(Team).where(Team.id == request.team_id).options(selectinload(Team.players))
-    )
-    team_a = team_a_result.scalar_one()
-    elo_a = calculate_team_elo(team_a.players)
+    # Check requesting team has no conflict first
+    if await _has_scheduling_conflict(request.team_id, request, db):
+        return None
+
+    elo_a = await _get_team_elo(request, db)
 
     # Candidate requests: same format, same date, OPEN, different team
     candidates_result = await db.execute(
@@ -41,11 +66,11 @@ async def run_matchmaking(request: MatchRequest, db: AsyncSession) -> Match | No
     best: tuple[float, MatchRequest] | None = None
 
     for candidate in candidates:
-        # Time window overlap check
+        # Time window overlap
         if request.time_end <= candidate.time_start or candidate.time_end <= request.time_start:
             continue
 
-        # Geo: center-to-center distance must be ≤ sum of radii
+        # Geo: center-to-center ≤ sum of radii
         dist = haversine(
             request.search_lat, request.search_lng,
             candidate.search_lat, candidate.search_lng,
@@ -54,16 +79,14 @@ async def run_matchmaking(request: MatchRequest, db: AsyncSession) -> Match | No
         if dist > combined_radius:
             continue
 
-        # Load candidate players for ELO
-        team_b_result = await db.execute(
-            select(Team).where(Team.id == candidate.team_id).options(selectinload(Team.players))
-        )
-        team_b = team_b_result.scalar_one()
-        elo_b = calculate_team_elo(team_b.players)
+        # Candidate team must not have a scheduling conflict either
+        if await _has_scheduling_conflict(candidate.team_id, candidate, db):
+            continue
+
+        elo_b = await _get_team_elo(candidate, db)
 
         elo_diff = abs(elo_a - elo_b)
-        distance_penalty = max(0.0, dist - combined_radius) * 10  # always 0 here but kept for clarity
-        score = elo_diff + distance_penalty
+        score = elo_diff  # distance already filtered; penalty is always 0 post-filter
 
         if best is None or score < best[0]:
             best = (score, candidate)
@@ -73,7 +96,6 @@ async def run_matchmaking(request: MatchRequest, db: AsyncSession) -> Match | No
 
     _, opponent_request = best
 
-    # Compute shared time window midpoint for scheduled_time
     shared_start = max(request.time_start, opponent_request.time_start)
 
     match = Match(
@@ -83,6 +105,7 @@ async def run_matchmaking(request: MatchRequest, db: AsyncSession) -> Match | No
         team_b_id=opponent_request.team_id,
         scheduled_date=request.preferred_date,
         scheduled_time=shared_start,
+        status=MatchStatus.PROPOSED,
     )
     db.add(match)
 
